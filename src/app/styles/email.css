@@ -11,7 +11,7 @@
    Each step has a small square. Waiting: dashed (the app's "not yet"). The step to do now: solid blue.
    Finished: soft green with a drawn tick. */
 .step-list { list-style: none; margin: 0; padding: 0; }
-.step { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 16px; padding: 22px var(--pad); border-bottom: 1px solid var(--rule); }
+.step { display: grid; grid-template-columns: 32px minmax(0, 1fr); gap: 16px; padding: 22px var(--pad); border-bottom: 1px solid var(--a-line-soft); }
 .step:last-child { border-bottom: 0; }
 .step-n {
   width: 32px; height: 32px; border-radius: 10px; border: 1.5px dashed var(--rule-hover);
@@ -36,14 +36,14 @@
 }
 
 /* Tracked links to copy, inside step 2 */
-.link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--rule); border-radius: var(--radius-sm); }
-.link-item { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--rule); }
+.link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; border: 1px solid var(--a-line-soft); border-radius: var(--radius-sm); }
+.link-item { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--a-line-soft); }
 .link-item:last-child { border-bottom: 0; }
 .link-item .url { flex: 1; min-width: 0; font-size: var(--fs-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* "Not sure it copied?" box */
 .paste-check {
-  padding: 10px 12px; border: 1px dashed var(--rule-strong); border-radius: var(--radius-sm);
+  padding: 10px 12px; border: 1px dashed var(--a-line); border-radius: var(--radius-sm);
   font-size: var(--fs-small); color: var(--ink-2); background: var(--paper-2); cursor: text; caret-color: transparent;
   transition: border-color 0.12s, background-color 0.12s;
 }
@@ -56,7 +56,7 @@
 .day-chart { display: flex; flex-direction: column; gap: 16px; }
 .day-bars {
   position: relative; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 4px;
-  align-items: end; height: 124px; border-bottom: 1px solid var(--rule-strong);
+  align-items: end; height: 124px; border-bottom: 1px solid var(--a-line);
 }
 .day-bars > .day { height: 100%; display: flex; align-items: flex-end; justify-content: center; gap: 2px; border-radius: 4px 4px 0 0; }
 .day-bars > .day.on { background: var(--hover); }
@@ -65,7 +65,7 @@
 .day-bars .day > i.c { background: var(--m-clicked); }
 
 /* ---------- Activity ---------- */
-.tl-hint { padding: 12px var(--pad); border-bottom: 1px solid var(--rule); background: var(--paper-2); font-size: var(--fs-small); color: var(--ink-2); line-height: 1.5; }
+.tl-hint { padding: 12px var(--pad); border-bottom: 1px solid var(--a-line-soft); background: var(--paper-2); font-size: var(--fs-small); color: var(--ink-2); line-height: 1.5; }
 .tl-main b { overflow-wrap: break-word; }
 .tl-main b .pill { margin-left: 8px; vertical-align: 1px; font-size: var(--fs-micro); color: var(--ink-2); overflow-wrap: normal; }
 .tl-item.ignored { background: var(--paper-2); }
@@ -97,8 +97,8 @@
 /* ---------- Right column ---------- */
 .fact dd.fact-long { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .again-body { padding: 16px var(--pad) 18px; display: flex; flex-direction: column; gap: 12px; }
-.link-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--rule); }
-.link-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px var(--pad); border-bottom: 1px solid var(--rule); }
+.link-rows { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--a-line-soft); }
+.link-rows li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 12px var(--pad); border-bottom: 1px solid var(--a-line-soft); }
 .link-rows li:last-child { border-bottom: 0; }
 .link-rows .url { grid-column: 1 / -1; font-size: var(--fs-small); overflow-wrap: anywhere; }
 .link-rows .clicks { font-size: var(--fs-small); color: var(--ink-2); }

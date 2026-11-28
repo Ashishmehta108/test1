@@ -1,7 +1,9 @@
 import { changePassword } from "@/app/actions";
+import { SettingsForm } from "@/components/onboarding/SettingsForm";
 import { SubmitButton } from "@/components/SubmitButton";
 import { Avatar, Notice, PageHead } from "@/components/ui";
 import { requireUser } from "@/lib/auth";
+import { getSettings } from "@/lib/user-settings";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
@@ -12,7 +14,7 @@ const ERRORS: Record<string, { text: string; field: "current" | "password" }> = 
 
 export default async function AccountPage({ searchParams }: { searchParams: SP }) {
   const me = await requireUser();
-  const sp = await searchParams;
+  const [sp, settings] = await Promise.all([searchParams, getSettings(me.id)]);
   const error = typeof sp.error === "string" ? ERRORS[sp.error] : undefined;
   const saved = sp.ok === "password";
 
@@ -40,7 +42,14 @@ export default async function AccountPage({ searchParams }: { searchParams: SP }
               <dd>{me.role === "admin" ? <span className="pill pill-admin">Admin</span> : <span className="pill">Team member</span>}</dd>
             </div>
           </dl>
-          <p className="quiet-note">To change your name or sign-in email, ask your admin.</p>
+          <p className="quiet-note">Change your name in Your settings below. To change the email you sign in with, ask your admin.</p>
+        </section>
+
+        <section className="card" id="settings" aria-labelledby="settings-title">
+          <div className="card-head"><h2 id="settings-title">Your settings</h2></div>
+          <SettingsForm
+            initial={{ name: settings.name, followUpAuto: settings.followUpAuto, followUpDays: settings.followUpDays, followUpIf: settings.followUpIf, dailyGoal: settings.dailyGoal }}
+          />
         </section>
 
         <section className="card" aria-labelledby="password-title">

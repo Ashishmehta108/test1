@@ -19,6 +19,15 @@ import "./styles/game-board.css";
 import "./styles/game-vivid.css";
 import "./polish.css";
 import "./styles/play.css";
+import "./styles/arcade.css";
+import "./styles/celebrate.css";
+import "./styles/celebrate-moments.css";
+import "./styles/celebrate-small.css";
+import "./styles/followups.css";
+import "./styles/leagues.css";
+import "./styles/live.css";
+import "./styles/onboarding.css";
+import "./styles/touch.css";
 
 const inter = Inter({ subsets: ["latin"], variable: "--font-inter", display: "swap" });
 const instrument = Instrument_Sans({ subsets: ["latin"], variable: "--font-instrument", display: "swap" });

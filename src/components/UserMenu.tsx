@@ -1,10 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { LevelMark } from "@/components/game/LevelMark";
+import { LeagueBadge } from "@/components/league/LeagueBadge";
+import { leagueFor } from "@/lib/game";
 import { hueStyle, prizeFor } from "@/components/game/LevelPrize";
 import type { Level } from "@/lib/game";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { logout } from "@/app/actions";
 import { THEME_COOKIE, THEME_OPTIONS, type Theme } from "@/lib/theme";
 import { Avatar } from "./ui";
@@ -15,6 +16,7 @@ export type MenuLevel = Level;
 /** Your name and level at the bottom of the menu. Click it for your level, light/dark and signing out. */
 export function UserMenu({ name, email, admin, theme: startTheme, level }: { name: string; email: string; admin: boolean; theme: Theme; level: MenuLevel }) {
   const ref = useRef<HTMLDetailsElement>(null);
+  const labelId = useId();
   const [theme, setThemeState] = useState<Theme>(startTheme);
 
   // Light, dark or "match my device" changes at once in the browser. The choice is saved in a cookie
@@ -52,7 +54,8 @@ export function UserMenu({ name, email, admin, theme: startTheme, level }: { nam
 
   const pctDone = Math.round(level.progress * 100);
   const prize = prizeFor(level.level);
-  const next = level.level + 1;
+  const league = leagueFor(level.level);
+  const goal = league.nextName ?? "the next milestone";
   const toGo = `${level.toGo.toLocaleString("en-US")} ${level.toGo === 1 ? "point" : "points"}`;
   const close = () => {
     if (ref.current) ref.current.open = false;
@@ -60,14 +63,14 @@ export function UserMenu({ name, email, admin, theme: startTheme, level }: { nam
 
   return (
     <details ref={ref} className="user-menu" style={hueStyle(prize.hue)}>
-      <summary aria-label={`${name}, Level ${level.level}, ${prize.title}: your level, appearance and sign out`}>
+      <summary aria-label={`${name}, ${league.name}: your league, appearance and sign out`}>
         <Avatar name={name} admin={admin} />
         <span className="who-me">
           <span className="name">{name}</span>
           <span className="lvl num">
-            <LevelMark level={level.level} state="reached" size="sm" decorative />
+            <LeagueBadge level={level.level} size={22} showTier={false} decorative />
             <span className="lvl-text">
-              Level {level.level} · {level.toGo.toLocaleString("en-US")} to go
+              {league.name} · {level.toGo.toLocaleString("en-US")} to go
             </span>
           </span>
           <span className="game-bar side-lvl-bar" aria-hidden="true">
@@ -76,7 +79,7 @@ export function UserMenu({ name, email, admin, theme: startTheme, level }: { nam
         </span>
         {/* On a phone the words are tucked away; the prize stays beside your initials. */}
         <span className="me-prize">
-          <LevelMark level={level.level} state="reached" size="sm" decorative />
+          <LeagueBadge level={level.level} size={22} showTier={false} decorative />
         </span>
         <svg className="chev" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M7 14l5-5 5 5" />
@@ -89,30 +92,33 @@ export function UserMenu({ name, email, admin, theme: startTheme, level }: { nam
         </div>
         <Link href="/profile" className="pop-game" onClick={close}>
           <span className="pop-game-top">
-            <LevelMark level={level.level} state="reached" size="md" decorative />
+            <LeagueBadge level={level.level} size={30} decorative />
             <b>
-              Level {level.level} · {prize.title}
+              {league.name}
             </b>
           </span>
           <span
             className="pop-line"
             role="progressbar"
-            aria-label={`Progress from Level ${level.level} to Level ${next}`}
+            aria-label={`Progress from ${league.name} to ${goal}`}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-valuenow={Math.floor(level.progress * 100)}
-            aria-valuetext={`${toGo} to Level ${next}`}
+            aria-valuetext={`${toGo} to ${goal}`}
           >
             <span className="lv-track">{level.progress > 0 && <span className="lv-fill" style={{ width: `${(level.progress * 100).toFixed(2)}%` }} />}</span>
-            <LevelMark level={next} state="next" size="sm" decorative />
+            <LeagueBadge level={level.level + 1} size={22} showTier={false} state="next" decorative />
           </span>
           <span className="pop-game-sub num">
-            {toGo} to Level {next}
+            {toGo} to {goal}
           </span>
           <span className="pop-game-link">Your profile, prizes and stamps</span>
         </Link>
-        <span className="pop-label" id="appearance-label">Appearance</span>
-        <div className="segmented theme-toggle" role="group" aria-labelledby="appearance-label">
+        <Link href="/account#settings" className="pop-item" onClick={close}>
+          Settings
+        </Link>
+        <span className="pop-label" id={labelId}>Appearance</span>
+        <div className="segmented theme-toggle" role="group" aria-labelledby={labelId}>
           {THEME_OPTIONS.map((o) => (
             <button key={o.value} type="button" aria-pressed={theme === o.value} onClick={() => pickTheme(o.value)}>
               {o.label}

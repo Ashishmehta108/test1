@@ -75,10 +75,10 @@ export function FormModal({
           ) : (
             <p className="modal-note"><span className="req" aria-hidden="true">*</span> Required{note ? <span className="modal-note-more">. {note}</span> : null}</p>
           )}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="a-btn a-btn-ghost" onClick={onClose}>
             Cancel
           </button>
-          <SubmitButton className="btn btn-primary" pendingText={pendingText}>
+          <SubmitButton className="a-btn" pendingText={pendingText}>
             {submitLabel}
           </SubmitButton>
         </footer>

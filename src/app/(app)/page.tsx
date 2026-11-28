@@ -1,20 +1,27 @@
 import { and, count, desc, eq, gte, ilike, inArray, isNotNull, or, sql } from "drizzle-orm";
 import Link from "next/link";
 import { TrackButton } from "@/components/TrackEmail";
-import { Trend } from "@/components/Trend";
-import { YourGame } from "@/components/game/YourGame";
-import { getBoardPlace, getGameState } from "@/components/game/state";
+import { getGameState } from "@/components/game/state";
+import { Hero } from "@/components/home/Hero";
+import { PointMark } from "@/components/home/PointMark";
+import { Prizes } from "@/components/home/Prizes";
+import { SideColumn } from "@/components/home/SideColumn";
+import { StatTiles } from "@/components/home/StatTiles";
+import { WeekChart } from "@/components/home/WeekChart";
+import { loadHomeWeek } from "@/components/home/data";
 import { CountMark } from "@/components/results/CountMark";
-import { Outcomes } from "@/components/results/Outcomes";
 import { ResultsEmpty } from "@/components/results/ResultsEmpty";
 import { TimeZoneNote, When } from "@/components/When";
-import { Notice, PageHead, PeoplePicker, Stat, Stats, StatusTag } from "@/components/ui";
+import { Notice, PeoplePicker } from "@/components/ui";
+import { ChipTabs } from "@/components/touch/ChipTabs";
+import { RowStatus, SeenInit } from "@/components/touch/SeenOpens";
 import { getDb } from "@/db";
+import { loadDue, loadOnTimeFollowUps } from "@/lib/follow-ups";
+import { ordinal } from "@/lib/follow-up-time";
 import { emails, users, type Status } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { iso, percent } from "@/lib/format";
-import { emailPointsNote, pointsForEmail } from "@/lib/game";
-import { PointChip } from "@/components/game/PointChip";
+import { STATUS_LABEL, iso, percent } from "@/lib/format";
+import { emailPointsNote, howLong, pointsForEmail } from "@/lib/game";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
@@ -48,16 +55,6 @@ async function loadPeople() {
     .orderBy(sql`${users.role} = 'admin' desc`, users.name);
 }
 
-/** "40 min", "3 hours", "2 days": how long something took, in plain words. */
-function howLong(ms: number): string {
-  const min = Math.round(ms / 60_000);
-  if (min < 1) return "Under a minute";
-  if (min < 60) return `${min} min`;
-  const hours = Math.round(min / 60);
-  if (hours < 48) return hours === 1 ? "1 hour" : `${hours} hours`;
-  return `${Math.round(hours / 24)} days`;
-}
-
 /** One person's totals, their last 30 days and their emails, fetched at the same time. */
 async function loadResults(owner: string, filter: FilterKey, search: string) {
   const db = await getDb();
@@ -84,6 +81,7 @@ async function loadResults(owner: string, filter: FilterKey, search: string) {
         firstOpenAt: emails.firstOpenAt,
         openCount: emails.openCount,
         clickCount: emails.clickCount,
+        step: emails.step,
       })
       .from(emails)
       .where(
@@ -135,12 +133,15 @@ export default async function ResultsPage({ searchParams }: { searchParams: SP }
 
   // The list of people and the results load together. If an admin asks for someone who
   // isn't on the team, fall back to their own results.
-  // A person's own game (points, level, place on the board) loads alongside, only on their own results.
-  const loadGame = () => Promise.all([getGameState(me.id), getBoardPlace(me.id)]);
-  const [people, first, ownGame] = await Promise.all([
+  // A person's own game (points, level) and the team's week load alongside, only on their own results.
+  const loadOwn = async () => {
+    const db = await getDb();
+    return Promise.all([getGameState(me.id), loadHomeWeek(me.id), loadDue(db, me.id), loadOnTimeFollowUps(db, me.id)]);
+  };
+  const [people, first, ownData] = await Promise.all([
     isAdmin ? loadPeople() : Promise.resolve([]),
     loadResults(requested || me.id, filter, search),
-    requested ? Promise.resolve(null) : loadGame(),
+    requested ? Promise.resolve(null) : loadOwn(),
   ]);
   const known = requested && people.some((p) => p.id === requested);
   const viewing = known ? requested : me.id;
@@ -164,7 +165,7 @@ export default async function ResultsPage({ searchParams }: { searchParams: SP }
   };
 
   const viewingSelf = viewing === me.id;
-  const game = viewingSelf ? (ownGame ?? (await loadGame())) : null;
+  const own = viewingSelf ? (ownData ?? (await loadOwn())) : null;
   const firstName = viewingPerson.name.split(" ")[0];
   const narrowed = filter !== "all" || search !== "";
   const shown =
@@ -176,157 +177,166 @@ export default async function ResultsPage({ searchParams }: { searchParams: SP }
 
   return (
     <>
-      {sp.welcome && <Notice kind="ok">Welcome. Your account is ready. Track your first email to get started.</Notice>}
+      {sp.welcome && <Notice kind="ok">You're all set. Your settings are saved, and you can change them anytime in Settings.</Notice>}
       {sp.deleted && <Notice kind="ok">The email was deleted.</Notice>}
 
-      <PageHead
-        title={viewingSelf ? "Your results" : `${firstName}'s results`}
-        sub={viewingSelf ? undefined : `You're viewing ${viewingPerson.name}'s emails. They only see their own.`}
-      >
-        {viewingSelf && <TrackButton className="btn btn-primary results-track">Track an email</TrackButton>}
-      </PageHead>
+      <div className="a-page h-home">
+        <div className="a-col-main">
+          {isAdmin && people.length > 1 && (
+            <PeoplePicker
+              people={people}
+              meId={me.id}
+              viewing={viewing}
+              label="Choose whose results to see"
+              hrefFor={(id) => href({ user: id === me.id ? "" : id, show: "", q: "" })}
+            />
+          )}
 
-      {isAdmin && people.length > 1 && (
-        <PeoplePicker
-          people={people}
-          meId={me.id}
-          viewing={viewing}
-          label="Choose whose results to see"
-          hrefFor={(id) => href({ user: id === me.id ? "" : id, show: "", q: "" })}
-        />
-      )}
-
-      <Stats>
-        <Stat label="Emails sent" value={totals.sent} sub={totals.drafts ? `${totals.drafts} not sent yet` : undefined} />
-        <Stat
-          label="Opened"
-          value={percent(totals.opened, totals.sent)}
-          sub={`${totals.opened} of ${totals.sent}${totals.maybe > 0 ? ` · ${totals.maybe} maybe, not counted` : ""}`}
-        />
-        <Stat label="Clicked a link" value={percent(totals.clicked, totals.sent)} sub={`${totals.clicked} of ${totals.sent}`} />
-        <Stat
-          label="Typical time to open"
-          value={trend.typicalWait === null ? "—" : howLong(trend.typicalWait)}
-          sub={trend.openedCount ? "over the last 30 days" : "nothing opened lately"}
-        />
-      </Stats>
-
-      {game && <YourGame place={game[1]} level={game[0].level} facts={game[0].facts} times={game[0].times} />}
-
-      {totals.total > 0 && (
-        <div className="results-charts">
-          <Outcomes
-            title={viewingSelf ? "What happened to your emails" : `What happened to ${firstName}'s emails`}
-            sent={totals.sent} clicked={totals.clicked} openedOnly={totals.openedOnly} maybe={totals.maybe} waiting={totals.waiting} />
-          <Trend sent={trend.sent} opened={trend.opened} />
-        </div>
-      )}
-
-      <section className="card results-list" aria-label="Emails">
-        <div className="toolbar">
-          <nav className="tabs" aria-label="Filter">
-            {FILTERS.map((f) => (
-              <Link key={f.key} href={href({ show: f.key === "all" ? "" : f.key })} data-k={f.key} aria-current={f.key === filter ? "true" : undefined}>
-                {f.label}
-                <span className="count">{counts[f.key]}</span>
-              </Link>
-            ))}
-          </nav>
-          <form className="search" action="/" role="search">
-            {viewing !== me.id && <input type="hidden" name="user" value={viewing} />}
-            {filter !== "all" && <input type="hidden" name="show" value={filter} />}
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <circle cx="11" cy="11" r="6.5" />
-              <path d="M20 20l-4-4" />
-            </svg>
-            <input id="q" className="input" type="search" name="q" defaultValue={search} placeholder="Search people or subjects" aria-label="Search people or subjects" />
-          </form>
-        </div>
-
-        {rows.length === 0 ? (
-          totals.total === 0 ? (
-            viewingSelf ? (
-              <ResultsEmpty title="No tracked emails yet" action={<TrackButton>Track your first email</TrackButton>}>
-                Write your email in Gmail as usual, then add a tracking picture here. It takes about ten seconds.
-              </ResultsEmpty>
-            ) : (
-              <ResultsEmpty title="Nothing tracked yet">
-                {viewingPerson.name} hasn&apos;t tracked any emails yet.
-              </ResultsEmpty>
-            )
+          {own ? (
+            <Hero total={own[0].total} level={own[0].level} meId={me.id} />
           ) : (
-            <ResultsEmpty
-              title="Nothing matches"
-              action={
-                <Link href={href({ show: "", q: "" })} className="btn">
-                  Show all emails
+            <header className="h-other">
+              <h1 className="a-title a-title-xl">{firstName}&apos;s results</h1>
+              <p>You&apos;re viewing {viewingPerson.name}&apos;s emails. They only see their own.</p>
+            </header>
+          )}
+
+          <section className="a-section" aria-labelledby="stats-title">
+            <h2 id="stats-title" className="a-title a-title-lg">
+              Statistics
+            </h2>
+            <StatTiles
+              self={viewingSelf}
+              facts={own?.[0].facts}
+              times={own?.[0].times}
+              sent={totals.sent}
+              sentMonth={trend.sent.length}
+              openedPercent={percent(totals.opened, totals.sent)}
+              openedOf={totals.sent ? `Opened, ${totals.opened} of ${totals.sent}` : "Opened"}
+              clickedPercent={percent(totals.clicked, totals.sent)}
+              typical={trend.typicalWait === null ? "—" : howLong(trend.typicalWait)}
+              typicalNote={trend.openedCount ? "Last 30 days" : ""}
+            />
+          </section>
+
+          {own && (
+            <section className="a-section" aria-labelledby="week-title">
+              <div className="a-section-head">
+                <h2 id="week-title" className="a-title a-title-lg">
+                  Points this week
+                </h2>
+                <Link href="/leaderboard" className="a-cap a-link">
+                  Leaderboard
                 </Link>
-              }
-            >
-              {search ? `No emails match “${search}”${filter !== "all" ? " with this filter" : ""}. Try other words or a different filter.` : "No emails with this status yet."}
-            </ResultsEmpty>
-          )
-        ) : (
-          <>
-            <div className="table-wrap">
-              <table className="results-table">
-                <thead>
-                  <tr>
-                    <th className="c-who">Sent to</th>
-                    <th className="c-about hide-sm">About</th>
-                    <th className="c-status">Status</th>
-                    <th className="c-when hide-sm">Sent</th>
-                    <th className="c-when c-first">First opened</th>
-                    <th className="c-n r hide-sm">Opens</th>
-                    <th className="c-n r hide-sm">Clicks</th>
-                    <th className="c-pts r hide-sm">Points</th>
-                  </tr>
-                </thead>
-                <tbody>
+              </div>
+              <WeekChart rows={own[1].rows} meId={me.id} />
+            </section>
+          )}
+
+          {own && <Prizes facts={own[0].facts} times={own[0].times} />}
+
+          <section className="a-section" aria-label="Emails">
+            <div className="a-section-head">
+              <h2 className="a-title a-title-lg">{viewingSelf ? "Your emails" : `${firstName}'s emails`}</h2>
+            </div>
+            <div className="h-toolbar">
+              <ChipTabs
+                className="h-tabs"
+                label="Filter"
+                current={filter}
+                tabs={FILTERS.map((f) => ({ key: f.key, label: f.label, count: counts[f.key], href: href({ show: f.key === "all" ? "" : f.key }) }))}
+              />
+              <form className="a-search h-search" action="/" role="search">
+                {viewing !== me.id && <input type="hidden" name="user" value={viewing} />}
+                {filter !== "all" && <input type="hidden" name="show" value={filter} />}
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="6.5" />
+                  <path d="M20 20l-4-4" />
+                </svg>
+                <input id="q" type="search" name="q" defaultValue={search} placeholder="Search people or subjects" aria-label="Search people or subjects" />
+              </form>
+            </div>
+
+            {rows.length === 0 ? (
+              <div className="a-card h-empty">
+                {totals.total === 0 ? (
+                  viewingSelf ? (
+                    <ResultsEmpty title="No tracked emails yet" action={<TrackButton className="a-btn">Track your first email</TrackButton>}>
+                      Write your email in Gmail as usual, then add a tracking picture here. It takes about ten seconds.
+                    </ResultsEmpty>
+                  ) : (
+                    <ResultsEmpty title="Nothing tracked yet">{viewingPerson.name} hasn&apos;t tracked any emails yet.</ResultsEmpty>
+                  )
+                ) : (
+                  <ResultsEmpty
+                    title="Nothing matches"
+                    action={
+                      <Link href={href({ show: "", q: "" })} className="a-btn a-btn-ghost a-btn-sm">
+                        Show all emails
+                      </Link>
+                    }
+                  >
+                    {search ? `No emails match \u201c${search}\u201d${filter !== "all" ? " with this filter" : ""}. Try other words or a different filter.` : "No emails with this status yet."}
+                  </ResultsEmpty>
+                )}
+              </div>
+            ) : (
+              <div className="a-card h-mails">
+                <ul className="a-list">
                   {rows.map((r) => (
-                    <tr key={r.id}>
-                      <td>
-                        <Link href={`/emails/${r.id}`} className="row-link who">
-                          <b title={r.recipientName || r.recipientEmail}>{r.recipientName || r.recipientEmail}</b>
-                          {r.recipientName && <span title={r.recipientEmail}>{r.recipientEmail}</span>}
-                          {r.label && <span className="about-sm">{r.label}</span>}
-                        </Link>
-                      </td>
-                      <td className="hide-sm">
-                        {r.label ? <span className="about" title={r.label}>{r.label}</span> : <span className="faint">—</span>}
-                      </td>
-                      <td>
-                        <StatusTag status={r.status} />
-                      </td>
-                      <td className="hide-sm muted num c-when">
-                        <When at={iso(r.sentAt)} />
-                      </td>
-                      <td className="num c-first">
-                        <When at={iso(r.firstOpenAt)} />
-                      </td>
-                      <td className="r num hide-sm">
-                        <CountMark kind="opens" n={r.openCount} />
-                      </td>
-                      <td className="r num hide-sm">
-                        <CountMark kind="clicks" n={r.clickCount} />
-                      </td>
-                      <td className="r hide-sm">
-                        <span className="pts tip-right" data-tip={emailPointsNote(r.status)}>
-                          <PointChip points={r.status === "draft" ? 0 : pointsForEmail(r.status)} size="sm" />
+                    <li key={r.id} className="h-mail-li">
+                      <Link href={`/emails/${r.id}`} className="a-row h-mail">
+                        <span className="a-row-main">
+                          <span className="a-row-title" title={r.recipientName || r.recipientEmail}>
+                            {r.recipientName || r.recipientEmail}
+                            {r.step > 1 && <span className="fu-step-pill" title={`Follow-up number ${r.step - 1}`}>{ordinal(r.step)}</span>}
+                          </span>
+                          <span className="a-row-sub" title={r.label || r.recipientEmail}>
+                            {[r.recipientName ? r.recipientEmail : null, r.label].filter(Boolean).join(" · ") || "No subject"}
+                          </span>
                         </span>
-                      </td>
-                    </tr>
+                        <span className="h-mail-counts">
+                          <CountMark kind="opens" n={r.openCount} />
+                          <CountMark kind="clicks" n={r.clickCount} />
+                        </span>
+                        <RowStatus userId={me.id} id={r.id} status={r.status} label={STATUS_LABEL[r.status]} openCount={r.openCount} track={viewingSelf} />
+                        <span className="h-mail-when">
+                          <When at={iso(r.sentAt)} />
+                        </span>
+                        <span className="h-mail-pts" title={emailPointsNote(r.status)}>
+                          <PointMark points={r.status === "draft" ? 0 : pointsForEmail(r.status)} />
+                        </span>
+                      </Link>
+                    </li>
                   ))}
-                </tbody>
-              </table>
-            </div>
-            <div className="results-foot">
-              <span className="num">{shown}</span>
-              <TimeZoneNote className="results-zone" />
-            </div>
-          </>
+                </ul>
+                {viewingSelf && <SeenInit userId={me.id} rows={rows.map((r) => ({ id: r.id, o: r.openCount, c: r.clickCount }))} />}
+                <div className="h-mails-foot">
+                  <span>{shown}</span>
+                  <TimeZoneNote className="h-zone" />
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+
+        {own && (
+          <aside className="a-col-side" aria-label="Your game">
+            <SideColumn
+              meId={me.id}
+              facts={own[0].facts}
+              times={own[0].times}
+              total={own[0].total}
+              opened={totals.opened}
+              rows={own[1].rows}
+              openTimes={own[1].openTimes}
+              leadTimes={own[1].leadTimes}
+              followUps={own[2]}
+              followUpTimes={own[3]}
+            />
+          </aside>
         )}
-      </section>
+      </div>
     </>
   );
 }

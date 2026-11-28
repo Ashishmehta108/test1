@@ -1,34 +1,29 @@
-import { LEVELS, POINTS_CLICKED, POINTS_OPENED, POINTS_SENT } from "@/lib/game";
+import { LEVELS, leagueFor, POINTS_CLICKED, POINTS_OPENED, POINTS_SENT } from "@/lib/game";
 
-/** How points work, in plain words, and the level steps. */
-export function HowPoints() {
-  const each = POINTS_SENT + POINTS_OPENED;
+const RULES = [
+  { label: "Send a tracked email", pts: POINTS_SENT, c: "blue" },
+  { label: "It gets opened", pts: POINTS_OPENED, c: "green" },
+  { label: "A link in it gets clicked", pts: POINTS_CLICKED, c: "pink" },
+] as const;
+
+/** How points work, in plain words, from the real point values. */
+export function HowPoints({ level }: { level: number }) {
   return (
-    <section className="card game-how" aria-labelledby="how-title">
-      <div className="card-head">
-        <h2 id="how-title">How points work</h2>
-      </div>
-      <dl className="facts">
-        <div className="fact">
-          <dt>Each tracked email you send</dt>
-          <dd className="num">{POINTS_SENT} point</dd>
-        </div>
-        <div className="fact">
-          <dt>When it is opened</dt>
-          <dd className="num">{POINTS_OPENED} more</dd>
-        </div>
-        <div className="fact">
-          <dt>When a link in it is clicked</dt>
-          <dd className="num">{POINTS_CLICKED} more</dd>
-        </div>
-        <div className="fact">
-          <dt>Maybe opened</dt>
-          <dd className="num faint">nothing extra</dd>
-        </div>
-      </dl>
-      <p className="quiet-note">
-        So one email is worth {POINTS_SENT}, {each} or {each + POINTS_CLICKED} points. The board counts emails by the day they were sent. Levels come from all the points you have ever earned and
-        never go down: Level 2 starts at {LEVELS[1]}, Level 3 at {LEVELS[2]}, Level 4 at {LEVELS[3]}.
+    <section className="a-card a-card-pad lb-how" aria-labelledby="how-title">
+      <h2 id="how-title" className="a-title a-title-md">
+        How you earn points
+      </h2>
+      <ul className="lb-rules">
+        {RULES.map((r) => (
+          <li key={r.label}>
+            <span className={`lb-rule-tile a-c-${r.c}`} aria-hidden="true" />
+            <span className="lb-rule-label">{r.label}</span>
+            <span className="lb-rule-pts a-num">+{r.pts}</span>
+          </li>
+        ))}
+      </ul>
+      <p className="lb-note">
+        Emails count on the day they were sent. A &quot;maybe opened&quot; earns nothing extra. You are in {leagueFor(level).name}. Leagues come from all the points you have ever earned and never go down. {leagueFor(2).name} starts at {LEVELS[1]} points.
       </p>
     </section>
   );

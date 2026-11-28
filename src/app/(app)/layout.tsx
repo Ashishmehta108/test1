@@ -1,8 +1,11 @@
 import { cookies } from "next/headers";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { BrandMark } from "@/components/BrandMark";
-import { GameToasts } from "@/components/game/GameToasts";
 import { getGameState } from "@/components/game/state";
+import { LiveCelebrations } from "@/components/live/LiveCelebrations";
+import { getLiveState } from "@/components/live/data";
+import { MobileNav } from "@/components/MobileNav";
 import { Nav } from "@/components/Nav";
 import { SideToggle } from "@/components/SideToggle";
 import { PlaneIcon } from "@/components/ShellIcons";
@@ -15,22 +18,31 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const user = await requireUser();
+  if (!user.onboardedAt) redirect("/onboarding");
   // The viewer's points and level: one small query, shared with the page through cache().
-  const [jar, game] = await Promise.all([cookies(), getGameState(user.id)]);
+  const [jar, game, live] = await Promise.all([cookies(), getGameState(user.id), getLiveState(user.id)]);
   const theme = themeFrom(jar.get(THEME_COOKIE)?.value);
   const closed = jar.get("ot_side")?.value === "closed";
   return (
     <div className="shell" data-side={closed ? "closed" : "open"}>
-      <aside className="side">
+      <MobileNav>
+        <UserMenu name={user.name} email={user.email} admin={user.role === "admin"} theme={theme} level={game.level} />
+      </MobileNav>
+      <aside className="side" id="mobile-menu">
         <div className="side-top">
-          <Link href="/" className="brand" aria-label="Open Tracker, your results">
+          <Link href="/" className="brand" aria-label="Open Tracker, home">
             <BrandMark />
-            <span className="brand-name">Open Tracker</span>
+            <span className="brand-name">opentracker</span>
           </Link>
           <SideToggle closed={closed} />
+          <button type="button" className="side-close" data-drawer-close aria-label="Close menu">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
         </div>
         <Nav admin={user.role === "admin"} />
-        <TrackButton className="btn btn-primary side-track">
+        <TrackButton className="a-btn side-track">
           <PlaneIcon />
           <span className="side-track-label">Track an email</span>
         </TrackButton>
@@ -40,15 +52,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
       </aside>
       <main className="main">{children}</main>
       <TrackEmailModal />
-      <GameToasts
-        userId={user.id}
-        total={game.total}
-        level={game.level.level}
-        toGo={game.level.toGo}
-        nextAt={game.level.to}
-        facts={game.facts}
-        times={game.times}
-      />
+      <LiveCelebrations userId={user.id} total={game.total} level={game.level} facts={game.facts} times={game.times} live={live} />
     </div>
   );
 }

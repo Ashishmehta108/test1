@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { AccountIcon, InsightsIcon, LeaderboardIcon, ProfileIcon, ResultsIcon, TeamIcon } from "./ShellIcons";
+import { AccountIcon, InsightsIcon, LeaderboardIcon, LeadsIcon, ProfileIcon, ResultsIcon, TeamIcon } from "./ShellIcons";
 
 type Item = { href: string; label: string; icon: ReactNode; active: boolean };
 
@@ -11,7 +11,8 @@ type Item = { href: string; label: string; icon: ReactNode; active: boolean };
 export function Nav({ admin }: { admin: boolean }) {
   const path = usePathname();
   const items: Item[] = [
-    { href: "/", label: "Results", icon: <ResultsIcon />, active: path === "/" || path.startsWith("/emails") },
+    { href: "/", label: "Home", icon: <ResultsIcon />, active: path === "/" || path.startsWith("/emails") },
+    { href: "/leads", label: "Leads", icon: <LeadsIcon />, active: path.startsWith("/leads") },
     { href: "/insights", label: "Insights", icon: <InsightsIcon />, active: path.startsWith("/insights") },
     { href: "/leaderboard", label: "Leaderboard", icon: <LeaderboardIcon />, active: path.startsWith("/leaderboard") },
     { href: "/profile", label: "Profile", icon: <ProfileIcon />, active: path === "/profile" },
@@ -25,7 +26,7 @@ export function Nav({ admin }: { admin: boolean }) {
           <span className="nav-ic" aria-hidden="true">
             {i.icon}
           </span>
-          <span className="nav-label">{i.label}</span>
+          <span className="nav-label a-cap">{i.label}</span>
         </Link>
       ))}
     </nav>

@@ -65,6 +65,17 @@ The picture only works for you while it runs on your computer. To track real ema
 
 The admin account is created automatically the first time the app starts with an empty database.
 
+## Slack morning reminder
+
+Each morning at 9:30 am India time, the app posts one message in a Slack channel listing every follow-up that is due, grouped by person. Nothing due means no message.
+
+1. In Slack, create an app (api.slack.com/apps) → **Incoming Webhooks** → turn it **On** → **Add New Webhook to Workspace** → pick the channel (for example `#follow-ups`) → copy the link.
+2. In Vercel → your project → **Settings → Environment Variables**, add:
+   - `SLACK_WEBHOOK_URL`: the link you copied
+   - `CRON_SECRET`: any long random text
+   - `APP_URL`: your app's address, such as `https://track.yourcompany.com`
+3. **Redeploy.** Then open the **Team** page and press **Send a test message**.
+
 ---
 
 ## For developers

@@ -11,7 +11,7 @@ export function AuthFrame({ children, about = false, foot }: { children: React.R
         <div className="auth-brand">
           <span className="brand">
             <BrandMark />
-            Open Tracker
+            opentracker
           </span>
           {about && <p>See when the emails you send from Gmail are opened, and which links get clicked.</p>}
         </div>

@@ -1,21 +1,25 @@
-import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, or, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { CopyLinkButton, CopyPictureButton } from "@/components/Copy";
 import { OpensChart } from "@/components/email/OpensChart";
 import { EventRow } from "@/components/email/EventRow";
 import { EmailDetail } from "@/components/email/EmailDetail";
+import { ChainTimeline } from "@/components/email/ChainTimeline";
+import { FollowUpCard } from "@/components/email/FollowUpCard";
 import { Markdown } from "@/components/Markdown";
 import { ShareCard } from "@/components/Share";
 import { TimeZoneNote, When } from "@/components/When";
 import { ResultsEmpty } from "@/components/results/ResultsEmpty";
 import { Stat, Stats } from "@/components/ui";
 import { getDb } from "@/db";
-import { clickEvents, emails, links, openEvents, users } from "@/db/schema";
+import { clickEvents, emails, leads, links, openEvents, users } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
 import { deviceName, iso } from "@/lib/format";
 import { POINTS_OPENED, POINTS_SENT } from "@/lib/game";
+import { LEAD_HOLD_DAYS } from "@/lib/leads";
 import { baseUrl } from "@/lib/request";
+import { ArrivalMoments } from "@/components/touch/ArrivalMoments";
 
 type EventType = "open" | "click";
 
@@ -63,7 +67,24 @@ async function load(id: string) {
     .where(and(eq(clickEvents.emailId, id), eq(clickEvents.kind, "real"), gte(clickEvents.at, since)))
     .limit(5000);
 
-  const [[email], linkRows, events, opensByDay, clicksByDay] = await Promise.all([
+  // The whole chain this email belongs to: its first email, and every email that points at it.
+  const root = db.select({ r: sql<string>`coalesce(${emails.threadId}, ${emails.id})` }).from(emails).where(eq(emails.id, id));
+  const chain = db
+    .select({
+      id: emails.id,
+      step: emails.step,
+      label: emails.label,
+      status: emails.status,
+      sentAt: emails.sentAt,
+      openCount: emails.openCount,
+      clickCount: emails.clickCount,
+    })
+    .from(emails)
+    .where(or(eq(emails.id, root), eq(emails.threadId, root)))
+    .orderBy(asc(emails.step), asc(emails.createdAt))
+    .limit(50);
+
+  const [[email], linkRows, events, opensByDay, clicksByDay, chainRows, [leadRow]] = await Promise.all([
     db
       .select({
         id: emails.id,
@@ -82,6 +103,11 @@ async function load(id: string) {
         clickCount: emails.clickCount,
         shareToken: emails.shareToken,
         notes: emails.notes,
+        step: emails.step,
+        followUpAt: emails.followUpAt,
+        followUpIf: emails.followUpIf,
+        followUpDoneAt: emails.followUpDoneAt,
+        createdAt: emails.createdAt,
       })
       .from(emails)
       .innerJoin(users, eq(users.id, emails.ownerId))
@@ -102,8 +128,11 @@ async function load(id: string) {
     opens.unionAll(clicks).orderBy(desc(sql`at`)).limit(200),
     recentOpens,
     recentClicks,
+    chain,
+    // The lead this email was written for, if any (for the "Held for you" moment).
+    db.select({ name: leads.name, company: leads.company, email: leads.email, heldAt: leads.heldAt, contactedAt: leads.contactedAt }).from(leads).where(eq(leads.emailId, id)).limit(1),
   ]);
-  return { email, links: linkRows, events, opensByDay, clicksByDay };
+  return { email, links: linkRows, events, opensByDay, clicksByDay, chainRows, leadRow: leadRow ?? null };
 }
 
 const bare = (url: string) => url.replace(/^https?:\/\//, "").replace(/\/$/, "");
@@ -231,14 +260,45 @@ export default async function EmailPage({ params }: { params: Promise<{ id: stri
     </section>
   ) : null;
 
+  // Follow-ups: the card is for the sender, on a sent email. The chain shows to anyone who can see the email.
+  const next = data.chainRows.find((c) => c.step === email.step + 1) ?? null;
+  const followCard =
+    isMine && sent ? (
+      <FollowUpCard
+        emailId={email.id}
+        pick={{ parentId: email.id, recipient: email.recipientEmail, step: email.step + 1, name: firstName || displayName, subject: email.label }}
+        reminder={{ at: iso(email.followUpAt) ?? null, rule: email.followUpIf, doneAt: iso(email.followUpDoneAt) ?? null }}
+        nextId={next?.id ?? null}
+      />
+    ) : null;
+  const chainCard = data.chainRows.length > 1 ? <ChainTimeline steps={data.chainRows} currentId={email.id} /> : null;
+
   const footer = localhost ? (
     <p className="small faint">
       You&apos;re running the tracker on this computer, so the picture only works for you. Once it&apos;s online, it works for everyone you email.
     </p>
   ) : null;
 
+  const held = data.leadRow && isMine && data.leadRow.heldAt && !data.leadRow.contactedAt && !sent ? data.leadRow : null;
+  const moments = (
+    <ArrivalMoments
+      userId={me.id}
+      emailId={email.id}
+      mine={isMine}
+      sent={sent}
+      name={firstName || displayName}
+      openCount={email.openCount}
+      clickCount={email.clickCount}
+      lead={held ? { name: held.company || held.name || held.email, contact: held.name || held.email } : null}
+      holdDays={LEAD_HOLD_DAYS}
+      step={email.step}
+      createdAt={iso(email.createdAt) ?? null}
+    />
+  );
+
   return (
     <EmailDetail
+      moments={moments}
       emailId={email.id}
       sentAt={iso(email.sentAt) ?? null}
       status={email.status}
@@ -263,6 +323,8 @@ export default async function EmailPage({ params }: { params: Promise<{ id: stri
       picture={picture}
       share={<ShareCard emailId={email.id} shareUrl={email.shareToken ? `${base}/share/${email.shareToken}` : null} />}
       notes={notes}
+      followUp={followCard}
+      chain={chainCard}
       footer={footer}
       recipientEmail={email.recipientEmail}
       sentBy={isMine ? undefined : email.ownerName}

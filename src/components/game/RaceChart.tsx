@@ -2,7 +2,6 @@
 
 import { format, startOfDay, subDays } from "date-fns";
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
-import { ChartCard, ChartEmpty, Legend } from "@/components/charts";
 
 const DAYS = 30;
 const W = 600;
@@ -64,14 +63,22 @@ export function RaceChart({ people, items, meId }: { people: RacePerson[]; items
   // Who had any points by that day, most first.
   const atDay = day === null ? [] : lines.filter((l) => l.totals[day] > 0).sort((a, b) => b.totals[day] - a.totals[day]);
 
+  const tipLeft = day === null ? 0 : (day / (DAYS - 1)) * 100;
+
   return (
-    <ChartCard className="game-race" title="The race, last 30 days" note="Points so far for each person, day by day">
+    <section className="a-card a-card-pad lb-race" aria-labelledby="race-title">
+      <div className="a-card-head">
+        <h2 id="race-title" className="a-title a-title-md">
+          Everyone over time
+        </h2>
+        <span className="a-cap a-muted-text">Last 30 days</span>
+      </div>
       {data && lines.length === 0 ? (
-        <ChartEmpty>Nobody has earned points in the last 30 days yet.</ChartEmpty>
+        <p className="lb-note">Nobody has earned points in the last 30 days yet.</p>
       ) : (
         <>
           <div
-            className="lines"
+            className="lb-lines"
             tabIndex={0}
             aria-label="Points earned by each person, day by day. Use the left and right arrow keys to move between days."
             onPointerMove={point}
@@ -81,56 +88,60 @@ export function RaceChart({ people, items, meId }: { people: RacePerson[]; items
             onBlur={() => setDay(null)}
             onKeyDown={step}
           >
-            <span className="lines-max">{data ? max : " "}</span>
+            <span className="lb-lines-max a-cap">{data ? max : " "}</span>
             <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={lines.map((l) => `${label(l)}: ${l.totals[DAYS - 1]}`).join(", ")}>
               {[0.25, 0.5, 0.75].map((f) => (
-                <line key={f} x1="0" x2={W} y1={y(max * f)} y2={y(max * f)} className="lines-grid" />
+                <line key={f} x1="0" x2={W} y1={y(max * f)} y2={y(max * f)} className="lb-grid" />
               ))}
               {drawn.map((l) => (
                 <polyline
                   key={l.id}
                   points={l.totals.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ")}
                   stroke={l.color}
-                  className={l.id === meId ? "me" : undefined}
+                  className={l.id === meId ? "lb-line-me" : undefined}
                 />
               ))}
             </svg>
             {data && day !== null && (
               <>
-                <span className="lines-cross" style={{ left: `${(day / (DAYS - 1)) * 100}%` }} />
+                <span className="lb-cross" style={{ left: `${tipLeft}%` }} />
                 {atDay.map((l) => (
-                  <span
-                    key={l.id}
-                    className="lines-dot"
-                    style={{ left: `${(day / (DAYS - 1)) * 100}%`, top: `${(y(l.totals[day]) / H) * 100}%`, "--c": l.color } as CSSProperties}
-                  />
+                  <span key={l.id} className="lb-dot" style={{ left: `${tipLeft}%`, top: `${(y(l.totals[day]) / H) * 100}%`, "--c": l.color } as CSSProperties} />
                 ))}
-                <div className={`chart-tip ${day < DAYS / 2 ? "right" : "left"}`} style={{ left: `${(day / (DAYS - 1)) * 100}%` }} role="status">
-                  <span className="tip-title">{day === DAYS - 1 ? `Today, ${data.labels[day]}` : data.labels[day]}</span>
+                <div className={`lb-tip ${day < DAYS / 2 ? "lb-tip-right" : "lb-tip-left"}`} style={{ left: `${tipLeft}%` }} role="status">
+                  <span className="lb-tip-title">{day === DAYS - 1 ? `Today, ${data.labels[day]}` : data.labels[day]}</span>
                   {atDay.length === 0 ? (
-                    <span className="tip-none">No points yet</span>
+                    <span className="lb-tip-none">No points yet</span>
                   ) : (
-                    <dl>
+                    <ul>
                       {atDay.map((l) => (
-                        <div key={l.id} style={{ display: "contents" }}>
+                        <li key={l.id}>
                           <i style={{ "--c": l.color } as CSSProperties} />
-                          <dt>{label(l)}</dt>
-                          <dd>{l.totals[day]}</dd>
-                        </div>
+                          <span>{label(l)}</span>
+                          <b className="a-num">{l.totals[day]}</b>
+                        </li>
                       ))}
-                    </dl>
+                    </ul>
                   )}
                 </div>
               </>
             )}
           </div>
-          <div className="chart-axis" aria-hidden="true">
+          <div className="lb-axis a-cap" aria-hidden="true">
             <span>{data?.labels[0] ?? " "}</span>
             <span>{data ? "Today" : " "}</span>
           </div>
-          <Legend items={lines.map((l) => ({ label: label(l), color: l.color, value: l.totals[DAYS - 1] }))} />
+          <ul className="lb-legend">
+            {lines.map((l) => (
+              <li key={l.id}>
+                <i style={{ "--c": l.color } as CSSProperties} />
+                <span>{label(l)}</span>
+                <b className="a-num">{l.totals[DAYS - 1]}</b>
+              </li>
+            ))}
+          </ul>
         </>
       )}
-    </ChartCard>
+    </section>
   );
 }

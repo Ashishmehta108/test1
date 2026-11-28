@@ -17,6 +17,8 @@ export type User = {
   name: string;
   role: Role;
   active: boolean;
+  /** When they finished the first-time setup. Null means they still have to. */
+  onboardedAt: Date | null;
 };
 
 /**
@@ -70,6 +72,7 @@ export async function userForSessionToken(token: string | undefined): Promise<Us
       name: users.name,
       role: users.role,
       active: users.active,
+      onboardedAt: users.onboardedAt,
       lastIp: users.lastIp,
       lastIpAt: users.lastIpAt,
     })
