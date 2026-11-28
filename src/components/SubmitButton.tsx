@@ -32,7 +32,7 @@ export function SubmitButton({ children, pendingText, className = "", disabled, 
     <button
       {...rest}
       type="submit"
-      className={className}
+      className={`${className} tb`}
       disabled={pending || disabled}
       aria-busy={pending || undefined}
     >

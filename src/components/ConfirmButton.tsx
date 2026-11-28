@@ -21,7 +21,7 @@ export function ConfirmButton({
   return (
     <button
       type={armed ? "submit" : "button"}
-      className={className}
+      className={`${className} tb`}
       disabled={pending}
       aria-busy={pending || undefined}
       data-armed={armed && !pending ? "" : undefined}

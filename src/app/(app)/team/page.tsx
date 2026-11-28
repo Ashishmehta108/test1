@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, gte, ne, sql } from "drizzle-orm";
 import { headers } from "next/headers";
 import { inviteUser } from "@/app/actions";
+import { sendSlackTest, sendSlackToday } from "@/app/slack-actions";
 import { Legend, pct } from "@/components/charts";
 import { SubmitButton } from "@/components/SubmitButton";
 import { InviteNotice } from "@/components/team/InviteNotice";
@@ -11,6 +12,7 @@ import { getDb } from "@/db";
 import { emails, users } from "@/db/schema";
 import { requireAdmin } from "@/lib/auth";
 import { baseUrl } from "@/lib/request";
+import { slackIsSetUp } from "@/lib/slack";
 
 type SP = Promise<Record<string, string | string[] | undefined>>;
 
@@ -64,6 +66,7 @@ export default async function TeamPage({ searchParams }: { searchParams: SP }) {
 
   const invited = members.find((m) => m.id === v("invited") && m.inviteToken);
   const error = ERRORS[v("error")];
+  const slackOn = slackIsSetUp();
 
   const paused = members.filter((m) => !m.active).length;
   const waitingToJoin = members.filter((m) => !m.hasPassword && m.active).length;
@@ -93,6 +96,29 @@ export default async function TeamPage({ searchParams }: { searchParams: SP }) {
       </div>
 
       <div className="team-area">
+        <section className="card slack-card" aria-label="Slack reminders">
+          <div className="card-head">
+            <h2>Slack reminders</h2>
+            <span className={`slack-status${slackOn ? " is-on" : ""}`}>{slackOn ? "Connected" : "Not set up yet"}</span>
+          </div>
+          <p className="small muted">Every morning at 9:30 am India time, one message in your team channel lists the follow-ups that are due.</p>
+          {sp.slack && v("msg") && <Notice kind={v("slack") === "ok" ? "ok" : "error"}>{v("msg")}</Notice>}
+          {slackOn ? (
+            <div className="slack-actions">
+              <form action={sendSlackTest}><SubmitButton className="a-btn a-btn-ghost a-btn-sm" pendingText="Sending…">Send a test message</SubmitButton></form>
+              <form action={sendSlackToday}><SubmitButton className="a-btn a-btn-sm" pendingText="Sending…">Send today&apos;s list now</SubmitButton></form>
+            </div>
+          ) : (
+            <details className="slack-how">
+              <summary>How to set it up</summary>
+              <ol>
+                <li>In Slack, create an app, open Incoming Webhooks, turn it on, add it to your channel (for example #follow-ups) and copy the link.</li>
+                <li>In Vercel, open your project, then Settings, then Environment Variables. Add SLACK_WEBHOOK_URL (that link), CRON_SECRET (any long random text) and APP_URL (your app&apos;s address).</li>
+                <li>Redeploy, then come back here and press &quot;Send a test message&quot;.</li>
+              </ol>
+            </details>
+          )}
+        </section>
         <div className="team-grid">
           <section className="card members" aria-label="Team members">
             <div className="card-head"><h2>People</h2>

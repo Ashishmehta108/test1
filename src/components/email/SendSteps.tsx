@@ -30,7 +30,7 @@ export function SendSteps({
   const done = () => setCopied(true);
 
   return (
-    <section className="card steps" aria-label="How to send this email">
+    <section className="card steps tt-enter" aria-label="How to send this email">
       <ol className="step-list">
         <li className={`step ${copied ? "done" : "current"}`} aria-current={copied ? undefined : "step"}>
           <span className="step-n" aria-hidden="true">

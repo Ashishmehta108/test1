@@ -1,16 +1,20 @@
 "use server";
 
 import bcrypt from "bcryptjs";
-import { and, eq, exists, gt, isNull, ne, sql } from "drizzle-orm";
+import { and, eq, exists, gt, inArray, isNotNull, isNull, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
+import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { redirect } from "next/navigation";
 import { createSession, destroySession, requireAdmin, requireUser, type User } from "@/lib/auth";
 import { at, getDb } from "@/db";
-import { clickEvents, emails, links, openEvents, sessions, users } from "@/db/schema";
+import { FOLLOW_UP_RULES, clickEvents, emails, leads, openEvents, sessions, users } from "@/db/schema";
 import { isEmail } from "@/lib/format";
+import { lastSentTo, markNotSentIn, markSentIn, saveEmail, saveFollowUp, type LastSent } from "@/lib/lead-claim";
+import { leadState, lockMessage } from "@/lib/leads";
 import { newId, randomToken } from "@/lib/ids";
 import { linksIn, MAX_NOTES, subjectOf } from "@/lib/notes";
 import { recompute } from "@/lib/track";
+import { getSettings } from "@/lib/user-settings";
 
 const INVITE_HOURS = 72;
 
@@ -90,72 +94,214 @@ export type TrackState = { errors?: { recipient?: string; notes?: string }; mess
 /**
  * Saves a new tracked email, then goes to its page with the steps to follow.
  * Problems come back to the form (nothing typed is lost) instead of opening another page.
+ * When the email is for a lead on the team list (picked by "leadId", or typed in), the lead
+ * is claimed in the same single statement (see saveEmail), so two people can never both
+ * email the same lead.
  */
 export async function createEmail(_prev: TrackState, form: FormData): Promise<TrackState> {
   const user = await requireUser();
+  const leadId = text(form, "leadId") || null;
   const recipient = text(form, "recipient").toLowerCase();
   const notes = text(form, "notes");
+  const followUpOf = text(form, "followUpOf") || null;
 
   const errors: NonNullable<TrackState["errors"]> = {};
-  if (!recipient) errors.recipient = "Required";
-  else if (!isEmail(recipient)) errors.recipient = "That email address doesn't look right. It should look like priya@acme.com.";
+  if (!leadId) {
+    if (!recipient) errors.recipient = "Required";
+    else if (!isEmail(recipient)) errors.recipient = "That email address doesn't look right. It should look like priya@acme.com.";
+  }
   if (notes.length > MAX_NOTES) errors.notes = `Keep notes under ${MAX_NOTES.toLocaleString("en")} characters.`;
   if (errors.recipient || errors.notes) return { errors };
 
   const id = newId();
-  const urls = linksIn(notes);
+  // With automatic reminders on, the email is marked "remind me after it's sent" (see markSent).
+  const mine = await getSettings(user.id);
+  const autoRule = mine.followUpAuto ? mine.followUpIf : null;
+  if (followUpOf) return createFollowUp(id, user, followUpOf, recipient, notes, autoRule);
   try {
     const db = await getDb();
-    // The email and all of its links are saved in a single trip to the database.
-    // (The list of links goes over as one piece of text and is split up by the database.)
-    await db.execute(sql`
-      WITH saved AS (
-        INSERT INTO emails (id, owner_id, token, recipient_email, label, notes)
-        VALUES (${id}, ${user.id}, ${randomToken(22)}, ${recipient}, ${subjectOf(notes) || null}, ${notes || null})
-      )
-      INSERT INTO links (email_id, position, url)
-      SELECT ${id}::text, CAST(t.ord AS integer), t.url
-        FROM jsonb_array_elements_text(${JSON.stringify(urls)}::jsonb) WITH ORDINALITY AS t(url, ord)`);
+    const saved = await saveEmail(db, {
+      id,
+      token: randomToken(22),
+      me: user.id,
+      leadId,
+      recipient,
+      label: subjectOf(notes) || null,
+      notes: notes || null,
+      urls: linksIn(notes),
+      followUpIf: autoRule,
+    });
+    if (saved) {
+      revalidatePath("/leads");
+      redirect(`/emails/${id}`);
+    }
+
+    // Nothing was saved, so the lead is the reason. Find out who has it.
+    const [lead] = await db
+      .select({ heldBy: leads.heldBy, heldAt: leads.heldAt, contactedAt: leads.contactedAt, emailId: leads.emailId, who: users.name })
+      .from(leads)
+      .leftJoin(users, eq(users.id, leads.heldBy))
+      // lower(email) has no Drizzle operator, so this one is a small sql fragment.
+      .where(leadId ? eq(leads.id, leadId) : sql`lower(${leads.email}) = ${recipient}`)
+      .limit(1);
+    if (!lead) return { message: "That lead is no longer in the list. Pick another, or type an address." };
+    // Their own draft for this lead: open it instead of making a second one.
+    if (lead.heldBy === user.id && !lead.contactedAt && lead.emailId) redirect(`/emails/${lead.emailId}`);
+    const state = leadState(lead);
+    if (state === "contacted") return { message: lockMessage(state, lead.who, lead.contactedAt) };
+    if (state === "held") return { message: lockMessage(state, lead.who, lead.heldAt) };
+    return { message: "Couldn't save just now. Please try again." };
   } catch (err) {
+    // redirect() works by throwing; let it through.
+    if (isRedirectError(err)) throw err;
     console.error("[tracker] could not save email", err);
     return { message: "Couldn't save just now. Nothing was lost, so please try again." };
   }
-  redirect(`/emails/${id}`);
+}
+
+/** What the Track pop-up needs from this person's settings, to say what reminder a new email will get. */
+export async function trackSettings(): Promise<{ auto: boolean; days: number; rule: "always" | "not_opened" }> {
+  const user = await requireUser();
+  const mine = await getSettings(user.id);
+  return { auto: mine.followUpAuto, days: mine.followUpDays, rule: mine.followUpIf };
+}
+
+/**
+ * The newest SENT email this person wrote to this address that has no follow-up yet, or null.
+ * Only their own emails are ever looked at. A follow-up goes after the end of the chain, so the
+ * newest sent email of the chain is the one returned (and one that already has a next step is skipped).
+ */
+export async function findLastSent(address: string): Promise<LastSent> {
+  const user = await requireUser();
+  const to = address.trim().toLowerCase();
+  if (!isEmail(to)) return null;
+  return lastSentTo(await getDb(), user.id, to);
+}
+
+/**
+ * The next email in a chain. It is saved by saveFollowUp (one statement), which is the only way past the lead lock,
+ * and only for the person who sent the email being followed up. The address is the parent's, never a new one.
+ */
+async function createFollowUp(id: string, user: User, parentId: string, recipient: string, notes: string, autoRule: "always" | "not_opened" | null): Promise<TrackState> {
+  try {
+    const db = await getDb();
+    const saved = await saveFollowUp(db, {
+      id,
+      token: randomToken(22),
+      me: user.id,
+      parentId,
+      recipient,
+      label: subjectOf(notes) || null,
+      notes: notes || null,
+      urls: linksIn(notes),
+      followUpIf: autoRule,
+    });
+    if (saved) {
+      revalidatePath("/");
+      revalidatePath("/leads");
+      revalidatePath(`/emails/${parentId}`);
+      redirect(`/emails/${id}`);
+    }
+    // Nothing was saved. Say which reason it was.
+    const [parent] = await db
+      .select({ sentAt: emails.sentAt, ownerId: emails.ownerId, recipient: emails.recipientEmail })
+      .from(emails)
+      .where(and(eq(emails.id, parentId), eq(emails.ownerId, user.id)))
+      .limit(1);
+    if (!parent) return { message: "Only the person who sent the first email can follow it up." };
+    if (!parent.sentAt) return { message: "Mark the first email as sent, then write the follow-up." };
+    if (parent.recipient.toLowerCase() !== recipient) return { message: "A follow-up goes to the same person as the first email." };
+    return { message: "This email already has a follow-up. Open it from the email's page." };
+  } catch (err) {
+    if (isRedirectError(err)) throw err;
+    console.error("[tracker] could not save follow-up", err);
+    return { message: "Couldn't save just now. Nothing was lost, so please try again." };
+  }
+}
+
+/* ---------- Follow-up reminders ---------- */
+
+const REMINDER_DAY = 86_400_000;
+
+/**
+ * Sets (or changes) the reminder on one of your own sent emails. `at` is the start of the day to follow up
+ * (the browser works it out in the person's own time zone). `rule` is "not_opened" (skip it if they open it) or "always".
+ */
+export async function setFollowUp(emailId: string, rule: string, at: string) {
+  const user = await requireUser();
+  const when = new Date(at);
+  const now = Date.now();
+  if (!(FOLLOW_UP_RULES as readonly string[]).includes(rule) || Number.isNaN(when.getTime())) return;
+  // A sensible window: from yesterday (a time zone's "today") to about two years ahead.
+  if (when.getTime() < now - 2 * REMINDER_DAY || when.getTime() > now + 730 * REMINDER_DAY) return;
+  const db = await getDb();
+  await db
+    .update(emails)
+    .set({ followUpAt: when, followUpIf: rule as (typeof FOLLOW_UP_RULES)[number], followUpDoneAt: null })
+    .where(and(eq(emails.id, emailId), eq(emails.ownerId, user.id), isNotNull(emails.sentAt)));
+  revalidatePath("/");
+  revalidatePath(`/emails/${emailId}`);
+}
+
+/** Pushes a reminder back by 1 or 3 days from now. */
+export async function snoozeFollowUp(emailId: string, days: number) {
+  const user = await requireUser();
+  if (days !== 1 && days !== 3) return;
+  const db = await getDb();
+  await db
+    .update(emails)
+    .set({ followUpAt: new Date(Date.now() + days * REMINDER_DAY), followUpDoneAt: null })
+    .where(and(eq(emails.id, emailId), eq(emails.ownerId, user.id), isNotNull(emails.followUpAt)));
+  revalidatePath("/");
+  revalidatePath(`/emails/${emailId}`);
+}
+
+/** "No follow-up needed": the reminder is finished. */
+export async function doneFollowUp(emailId: string) {
+  const user = await requireUser();
+  const db = await getDb();
+  await db
+    .update(emails)
+    .set({ followUpDoneAt: new Date() })
+    .where(and(eq(emails.id, emailId), eq(emails.ownerId, user.id), isNotNull(emails.followUpAt), isNull(emails.followUpDoneAt)));
+  revalidatePath("/");
+  revalidatePath(`/emails/${emailId}`);
 }
 
 export async function markSent(emailId: string) {
   const user = await requireUser();
   const db = await getDb();
-  // The status is worked out from the totals already stored, so this is one trip.
-  const [done] = await db
-    .update(emails)
-    .set({
-      sentAt: sql`coalesce(${emails.sentAt}, ${at(new Date())})`,
-      status: sql`CASE WHEN ${emails.clickCount} > 0 THEN 'clicked' WHEN ${emails.openCount} > 0 THEN 'opened' WHEN ${emails.maybeCount} > 0 THEN 'maybe' ELSE 'sent' END`,
-    })
-    .where(emailOf(user, emailId))
-    .returning({ id: emails.id });
-  if (!done) redirect("/");
+  const rows = await markSentIn(db, emailOf(user, emailId));
+  if (!rows.length) redirect("/");
   revalidatePath(`/emails/${emailId}`);
+  revalidatePath("/leads");
 }
 
 export async function markNotSent(emailId: string) {
   const user = await requireUser();
   const db = await getDb();
-  const [done] = await db
-    .update(emails)
-    .set({ sentAt: null, status: "draft" })
-    .where(emailOf(user, emailId))
-    .returning({ id: emails.id });
-  if (!done) redirect("/");
+  const rows = await markNotSentIn(db, emailOf(user, emailId));
+  if (!rows.length) redirect("/");
   revalidatePath(`/emails/${emailId}`);
+  revalidatePath("/leads");
 }
 
 export async function deleteEmail(emailId: string) {
   const user = await requireUser();
   const db = await getDb();
-  const [done] = await db.delete(emails).where(emailOf(user, emailId)).returning({ id: emails.id });
-  redirect(done ? "/?deleted=1" : "/");
+  // One statement: a lead that was only held is freed, then the email goes.
+  // A contacted lead stays contacted (the database just clears its link to the deleted email).
+  const freed = db.$with("freed").as(
+    db
+      .update(leads)
+      .set({ heldBy: null, heldAt: null, emailId: null })
+      .where(and(eq(leads.emailId, emailId), isNull(leads.contactedAt), exists(db.select({ one: sql`1` }).from(emails).where(emailOf(user, emailId)))))
+      .returning({ id: leads.id }),
+  );
+  const gone = db.$with("gone").as(db.delete(emails).where(emailOf(user, emailId)).returning({ id: emails.id }));
+  const rows = await db.with(freed, gone).select({ id: gone.id }).from(gone);
+  revalidatePath("/leads");
+  redirect(rows.length ? "/?deleted=1" : "/");
 }
 
 /** "That was me" — the sender says an open or click wasn't the recipient. */

@@ -8,7 +8,8 @@ import { Avatar, PageHead, Stat, Stats } from "@/components/ui";
 import { getDb } from "@/db";
 import { emails } from "@/db/schema";
 import { requireUser } from "@/lib/auth";
-import { levelFor, points } from "@/lib/game";
+import { LeagueBadge } from "@/components/league/LeagueBadge";
+import { leagueFor, levelFor, points } from "@/lib/game";
 
 const DAY = 86_400_000;
 const fmt = (n: number) => n.toLocaleString("en-US");
@@ -49,6 +50,7 @@ export default async function ProfilePage() {
   const total = points(t);
   const level = levelFor(total);
   const prize = prizeFor(level.level);
+  const league = leagueFor(level.level);
   const person = { id: me.id, name: me.name, admin: me.role === "admin" };
   const facts: Record<string, ServerFacts> = {
     [me.id]: {
@@ -85,12 +87,12 @@ export default async function ProfilePage() {
           <div className="pf-prize">
             <div className="pf-prize-text">
               <b>
-                Level {level.level} · {prize.title}
+                {league.name} · Level {level.level}
               </b>
               <span className="num">{fmt(total)} points all time</span>
               <LevelBar level={level} total={total} compact />
             </div>
-            <LevelPrize level={level.level} state="reached" size="xl" decorative />
+            <LeagueBadge level={level.level} size={72} decorative />
           </div>
         </section>
 
