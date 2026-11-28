@@ -68,6 +68,7 @@ async function connect(): Promise<{ db: Db; migrate: Migrate }> {
     // routers refuse to look up (the page then fails with "fetch failed"). The database's own
     // address answers the same requests, so use that one.
     neonConfig.fetchEndpoint = (host) => `https://${host}/sql`;
+    await lookUpNeonPublicly();
     const { drizzle } = await import("drizzle-orm/neon-http");
     const { migrate } = await import("drizzle-orm/neon-http/migrator");
     return { db: drizzle(neon(url), { schema }), migrate: migrate as unknown as Migrate };
@@ -80,6 +81,35 @@ async function connect(): Promise<{ db: Db; migrate: Migrate }> {
   const dir = process.env.PGLITE_DIR || "./.data/pglite";
   mkdirSync(dir, { recursive: true });
   return { db: drizzle(new PGlite(dir), { schema }), migrate: migrate as unknown as Migrate };
+}
+
+/**
+ * Some home and office networks can't look up neon.tech addresses at all ("getaddrinfo ENOTFOUND").
+ * When the normal lookup fails for a neon.tech address, ask public lookup servers instead.
+ * Everything else, and any network where the normal lookup works (Vercel), is left alone.
+ */
+let neonLookupPatched = false;
+async function lookUpNeonPublicly() {
+  if (neonLookupPatched) return;
+  neonLookupPatched = true;
+  const dns = (await import("node:dns")).default;
+  const publicDns = new dns.Resolver({ timeout: 3000, tries: 2 });
+  publicDns.setServers(["1.1.1.1", "8.8.8.8"]);
+  const normal = dns.lookup;
+  type Cb = (err: NodeJS.ErrnoException | null, address?: unknown, family?: number) => void;
+  const patched = (host: string, opts: unknown, cb?: Cb) => {
+    if (typeof opts === "function") [cb, opts] = [opts as Cb, {}];
+    const o = (typeof opts === "number" ? { family: opts } : (opts ?? {})) as { all?: boolean };
+    (normal as (...a: unknown[]) => void)(host, opts, (err: NodeJS.ErrnoException | null, ...rest: unknown[]) => {
+      if (!err || err.code !== "ENOTFOUND" || !/\.neon\.tech$/i.test(host)) return (cb as (...a: unknown[]) => void)(err, ...rest);
+      publicDns.resolve4(host, (err2, addrs) => {
+        if (err2 || addrs.length === 0) return cb!(err);
+        if (o.all) cb!(null, addrs.map((address) => ({ address, family: 4 })));
+        else cb!(null, addrs[0], 4);
+      });
+    });
+  };
+  dns.lookup = patched as typeof dns.lookup;
 }
 
 /** The drivers return either a list of rows or an object holding them. */
